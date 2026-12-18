@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>控制台 · 留言与举报管理</title>
+  <script src="https://fastly.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+  <style>
+    :root {
+      --text-primary: #111318;
+      --text-secondary: #525866;
+      --text-tertiary: #828a99;
+      --accent: #0071e3;
+      --accent-soft: rgba(0, 113, 227, 0.14);
+      --danger: #ff3b30;
+      --ok: #16a34a;
+      --warn: #d97706;
+      --glass-bg: rgba(255, 255, 255, 0.82);
+      --glass-strong: rgba(255, 255, 255, 0.96);
+      --glass-border: rgba(255, 255, 255, 0.98);
+      --shadow: 0 24px 60px -16px rgba(15, 23, 42, 0.18);
+      --shadow-modal: 0 42px 98px -18px rgba(15, 23, 42, 0.36);
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --spring-mega: cubic-bezier(0.16, 1.44, 0.32, 1);
+      --spring-pop: cubic-bezier(0.34, 1.66, 0.64, 1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", sans-serif;
+      color: var(--text-primary);
+      background:
+        radial-gradient(circle at 12% 10%, rgba(125, 211, 252, 0.72), transparent 46%),
+        radial-gradient(circle at 88% 12%, rgba(216, 180, 254, 0.68), transparent 46%),
+        radial-gradient(circle at 50% 92%, rgba(191, 219, 254, 0.55), transparent 52%),
+        linear-gradient(165deg, #edf3fc 0%, #e4ecf8 52%, #f2f4fb 100%);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    .container { width: 100%; max-width: 1080px; margin: 0 auto; padding: 38px 20px 28px; flex: 1; }
+
+    .glass {
+      background: var(--glass-bg);
+      backdrop-filter: blur(34px) saturate(195%);
+      -webkit-backdrop-filter: blur(34px) saturate(195%);
+      border: 1px solid var(--glass-border);
+      border-radius: 28px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), var(--shadow);
+      transition: transform 0.55s var(--spring-mega), box-shadow 0.4s var(--ease-out);
+    }
+
+    /* 弹窗与二次确认 */
+    .info-mask {
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(15, 23, 42, 0.44);
+      backdrop-filter: blur(26px) saturate(160%);
+      -webkit-backdrop-filter: blur(26px) saturate(160%);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 0.38s var(--ease-out), visibility 0.38s var(--ease-out);
+    }
+    .info-mask.active { opacity: 1; visibility: visible; pointer-events: auto; }
+
+    .info-card {
+      width: 100%;
+      max-width: 430px;
+      background: var(--glass-strong);
+      border: 1px solid rgba(255, 255, 255, 1);
+      border-radius: 30px;
+      padding: 28px 24px 24px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), var(--shadow-modal);
+      opacity: 0;
+      transform: translate3d(0, 56px, 0) scale(0.78);
+      transition: transform 0.68s var(--spring-mega), opacity 0.3s var(--ease-out);
+    }
+    .info-mask.active .info-card { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+
+    .info-card.shake { animation: cardShake 0.52s var(--ease-out); }
+    @keyframes cardShake {
+      0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+      18% { transform: translate3d(-18px, 0, 0) rotate(-1.2deg); }
+      38% { transform: translate3d(16px, 0, 0) rotate(1.2deg); }
+      58% { transform: translate3d(-11px, 0, 0) rotate(-0.6deg); }
+      78% { transform: translate3d(7px, 0, 0) rotate(0.4deg); }
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+      transition: transform 0.4s var(--spring-pop);
+    }
+    .badge.danger { color: var(--danger); background: rgba(255, 59, 48, 0.15); }
+
+    .info-title { font-size: 20px; font-weight: 700; margin-bottom: 8px; }
+    .info-body {
+      max-height: 220px;
+      overflow-y: auto;
+      font-size: 14px;
+      line-height: 1.65;
+      color: var(--text-secondary);
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin-bottom: 18px;
+    }
+
+    .modal-actions { display: flex; gap: 10px; }
+    .modal-actions.is-hidden { display: none; }
+
+    /* 放大后的视图切换过渡 */
+    .view-panel {
+      opacity: 0;
+      transform: translate3d(0, 46px, 0) scale(0.9);
+      filter: blur(14px);
+      transition:
+        opacity 0.48s var(--ease-out),
+        transform 0.72s var(--spring-mega),
+        filter 0.48s var(--ease-out);
+      will-change: transform, opacity, filter;
+    }
+    .view-panel.is-visible {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+      filter: blur(0);
+    }
+    .view-panel.is-hidden { display: none; }
+
+    .login-card { max-width: 430px; margin: 72px auto; padding: 36px 30px 32px; }
+    .login-card h1 { font-size: 25px; font-weight: 700; margin-bottom: 6px; letter-spacing: -0.02em; }
+    .login-card p { font-size: 13.5px; color: var(--text-secondary); margin-bottom: 22px; }
+
+    .pwd-field-wrap { position: relative; display: flex; align-items: center; margin-bottom: 12px; }
+
+    .pwd-field {
+      width: 100%;
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      background: rgba(255, 255, 255, 0.94);
+      border-radius: 16px;
+      padding: 13px 78px 13px 16px;
+      font-size: 15px;
+      color: var(--text-primary);
+      outline: none;
+      transition: border-color 0.25s var(--ease-out), box-shadow 0.35s var(--ease-out), transform 0.45s var(--spring-mega);
+    }
+    .pwd-field:focus {
+      border-color: rgba(0, 113, 227, 0.7);
+      box-shadow: 0 0 0 6px rgba(0, 113, 227, 0.16);
+      transform: translateY(-2px) scale(1.01);
+    }
+
+    .toggle-visibility-btn {
+      position: absolute;
+      right: 10px;
+      border: none;
+      background: rgba(15, 23, 42, 0.07);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: transform 0.38s var(--spring-pop), background 0.2s ease;
+    }
+    .toggle-visibility-btn:active { transform: scale(0.82); }
+
+    .keep-row {
+      display: flex; align-items: center; gap: 8px;
+      margin-bottom: 18px; font-size: 13.5px; color: var(--text-secondary);
+      user-select: none; cursor: pointer;
+    }
+    .keep-row input[type="checkbox"] {
+      width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer;
+      transition: transform 0.35s var(--spring-pop);
+    }
+    .keep-row input[type="checkbox"]:checked { transform: scale(1.22); }
+
+    .top-bar, .action-row, .toolbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .top-bar { margin-bottom: 22px; }
+    .top-bar h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+    .action-row { margin-top: 14px; }
+    .toolbar { margin-bottom: 14px; }
+
+    .card {
+      padding: 24px;
+      margin-bottom: 22px;
+      opacity: 0;
+      transform: translate3d(0, 38px, 0) scale(0.94);
+      transition: opacity 0.5s var(--ease-out), transform 0.72s var(--spring-mega);
+    }
+    .view-panel.is-visible .card { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    .view-panel.is-visible .card:nth-of-type(1) { transition-delay: 0.08s; }
+    .view-panel.is-visible .card:nth-of-type(2) { transition-delay: 0.18s; }
+    .view-panel.is-visible .card:nth-of-type(3) { transition-delay: 0.28s; }
+    .view-panel.is-visible .card:nth-of-type(4) { transition-delay: 0.38s; }
+
+    .card-title { font-size: 17px; font-weight: 700; margin-bottom: 14px; }
+
+    input[type="datetime-local"], select, textarea {
+      width: 100%;
+      border: 1px solid rgba(0, 0, 0, 0.09);
+      background: rgba(255, 255, 255, 0.86);
+      border-radius: 14px;
+      padding: 11px 14px;
+      font-size: 14px;
+      color: var(--text-primary);
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.25s var(--ease-out), box-shadow 0.3s var(--ease-out), transform 0.4s var(--spring-mega);
+    }
+    input[type="datetime-local"]:focus, select:focus, textarea:focus {
+      border-color: rgba(0, 113, 227, 0.6);
+      box-shadow: 0 0 0 5px rgba(0, 113, 227, 0.14);
+      transform: translateY(-2px);
+    }
+    textarea { min-height: 92px; resize: vertical; line-height: 1.6; }
+
+    .btn {
+      border: none; border-radius: 999px; padding: 10px 18px;
+      font-size: 13.5px; font-weight: 600; cursor: pointer;
+      transition: transform 0.44s var(--spring-pop), background 0.22s ease, opacity 0.22s ease, box-shadow 0.28s ease;
+    }
+    .btn:hover:not(:disabled) { transform: translateY(-3px) scale(1.04); }
+    .btn:active:not(:disabled) { transform: scale(0.9); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: linear-gradient(180deg, #1488ff 0%, #0071e3 100%); color: #fff; box-shadow: 0 10px 24px -8px rgba(0, 113, 227, 0.6); }
+    .btn-ghost { background: rgba(255, 255, 255, 0.9); color: var(--text-primary); border: 1px solid rgba(15, 23, 42, 0.09); }
+    .btn-danger { background: rgba(255, 59, 48, 0.12); color: var(--danger); }
+    .btn-danger:hover:not(:disabled) { background: var(--danger); color: #fff; box-shadow: 0 10px 24px -8px rgba(255, 59, 48, 0.5); }
+    .btn-sm { padding: 6px 12px; font-size: 12.5px; }
+
+    .status-pill {
+      display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    }
+    .status-pending { background: rgba(217, 119, 6, 0.14); color: var(--warn); }
+    .status-handled { background: rgba(22, 163, 74, 0.14); color: var(--ok); }
+    .status-ignored { background: rgba(100, 116, 139, 0.16); color: #475569; }
+
+    .range-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+    .field-label { display: block; font-size: 12.5px; color: var(--text-secondary); margin-bottom: 6px; }
+    .table-box { overflow-x: auto; border-radius: 18px; border: 1px solid rgba(0, 0, 0, 0.07); background: rgba(255, 255, 255, 0.72); }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 760px; }
+    th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid rgba(0, 0, 0, 0.05); vertical-align: top; }
+    th { font-weight: 600; color: var(--text-secondary); background: rgba(255, 255, 255, 0.86); }
+    .col-content { max-width: 320px; white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
+
+    tr.highlight-row td { background: rgba(0, 113, 227, 0.14); transition: background 1.2s ease; }
+
+    .row-enter {
+      opacity: 0;
+      transform: translate3d(0, 26px, 0) scale(0.97);
+      animation: rowMegaIn 0.62s var(--spring-mega) forwards;
+    }
+    @keyframes rowMegaIn {
+      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+
+    .status-text {
+      font-size: 13px; color: var(--text-secondary); min-height: 18px;
+      transition: opacity 0.25s ease, transform 0.4s var(--spring-mega);
+    }
+    .status-text.pulse { animation: statusMegaPop 0.5s var(--spring-pop); }
+    @keyframes statusMegaPop {
+      0% { transform: translateY(6px) scale(0.86); opacity: 0.35; }
+      100% { transform: translateY(0) scale(1); opacity: 1; }
+    }
+
+    .op-group { display: flex; gap: 6px; flex-wrap: wrap; }
+    footer { text-align: center; padding: 24px 16px 34px; font-size: 12.5px; color: var(--text-tertiary); }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div id="infoMask" class="info-mask" role="dialog" aria-modal="true">
+    <div id="infoCard" class="info-card">
+      <div id="infoBadge" class="badge">系统提示</div>
+      <h2 id="infoTitle" class="info-title">提示</h2>
+      <div id="infoBody" class="info-body"></div>
+      <button id="infoOkBtn" class="btn btn-primary" type="button" style="width:100%;">知道了</button>
+      <div id="confirmActions" class="modal-actions is-hidden">
+        <button id="confirmCancelBtn" class="btn btn-ghost" type="button" style="flex:1;">取消</button>
+        <button id="confirmOkBtn" class="btn btn-danger" type="button" style="flex:1;">确认执行</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="container">
+    <section id="loginView" class="glass login-card view-panel is-visible">
+      <div class="badge">管理端验证</div>
+      <h1>管理员登录</h1>
+      <p>点击输入框填写密码后，手动点击登录进入控制台</p>
+      <div class="pwd-field-wrap">
+        <input id="passwordInput" class="pwd-field" type="password" placeholder="请输入管理密码" autocomplete="current-password" />
+        <button id="togglePwdBtn" class="toggle-visibility-btn" type="button" aria-pressed="false">显示</button>
+      </div>
+      <label class="keep-row" for="keepPwdCheckbox">
+        <input id="keepPwdCheckbox" type="checkbox" />
+        <span>保留密码（下次自动填入）</span>
+      </label>
+      <button id="loginBtn" class="btn btn-primary" type="button" style="width:100%;padding:12px;">登录</button>
+      <div id="loginStatus" class="status-text" style="margin-top:12px;"></div>
+    </section>
+
+    <main id="adminPanel" class="view-panel is-hidden">
+      <div class="top-bar">
+        <h1>留言与举报管理控制台</h1>
+        <button id="logoutBtn" class="btn btn-ghost" type="button">退出管理</button>
+      </div>
+
+      <section class="glass card">
+        <h2 class="card-title">公告发布</h2>
+        <textarea id="noticeInput" placeholder="输入最新公告内容..."></textarea>
+        <div class="action-row">
+          <span id="noticeTip" class="status-text"></span>
+          <button id="saveNoticeBtn" class="btn btn-primary" type="button">保存最新公告</button>
+        </div>
+      </section>
+
+      <section class="glass card">
+        <h2 class="card-title">按时间段清理留言</h2>
+        <div class="range-grid">
+          <div>
+            <label class="field-label" for="startTimeInput">开始时间</label>
+            <input id="startTimeInput" type="datetime-local" />
+          </div>
+          <div>
+            <label class="field-label" for="endTimeInput">结束时间</label>
+            <input id="endTimeInput" type="datetime-local" />
+          </div>
+        </div>
+        <div class="action-row">
+          <span id="rangeTip" class="status-text"></span>
+          <button id="deleteRangeBtn" class="btn btn-danger" type="button">删除时间段内留言</button>
+        </div>
+      </section>
+
+      <section class="glass card" id="reportsCard">
+        <div class="toolbar">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <h2 class="card-title" style="margin-bottom:0;">举报记录列表</h2>
+            <span id="reportTip" class="status-text"></span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <select id="reportStatusFilter" style="width:auto;padding:8px 12px;">
+              <option value="all">全部状态</option>
+              <option value="pending">待处理</option>
+              <option value="handled">已处理</option>
+              <option value="ignored">已忽略</option>
+            </select>
+            <button id="refreshReportsBtn" class="btn btn-ghost btn-sm" type="button">刷新举报</button>
+          </div>
+        </div>
+        <div class="table-box">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:66px;">编号</th>
+                <th style="width:84px;">留言 ID</th>
+                <th>留言摘要</th>
+                <th style="width:120px;">举报人</th>
+                <th style="width:150px;">原因 / 补充</th>
+                <th style="width:94px;">状态</th>
+                <th style="width:150px;">时间</th>
+                <th style="width:206px;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="reportsTableBody">
+              <tr><td colspan="8" style="text-align:center;color:#86868b;">暂无举报记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="glass card" id="messagesCard">
+        <div class="toolbar">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <h2 class="card-title" style="margin-bottom:0;">留言列表</h2>
+            <span id="msgTip" class="status-text"></span>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="refreshBtn" class="btn btn-ghost" type="button">刷新</button>
+            <button id="batchDeleteBtn" class="btn btn-danger" type="button">批量删除所选</button>
+          </div>
+        </div>
+        <div class="table-box">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:44px;"><input id="selectAllBox" type="checkbox" /></th>
+                <th style="width:74px;">编号</th>
+                <th style="width:180px;">昵称 / 班级</th>
+                <th>留言内容</th>
+                <th style="width:92px;">点赞数</th>
+                <th style="width:164px;">发布时间</th>
+                <th style="width:78px;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="adminTableBody">
+              <tr><td colspan="7" style="text-align:center;color:#86868b;">暂无数据</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer>©2026 孤屿存笺 | CJH 保留所有权利</footer>
+
+  <script>
+    const SUPABASE_URL = 'https://bmccxmyfumzsyniimoal.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_oWj0zc4Le3-9b3HJNOLi0w_pH-wydXL';
+    const ADMIN_PASSWORD = '189189189q';
+    const STORAGE_PWD_KEY = 'adminSavedPwd';
+    const STORAGE_KEEP_KEY = 'adminKeepPwd';
+
+    const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const infoMask = document.getElementById('infoMask');
+    const infoCard = document.getElementById('infoCard');
+    const infoBadge = document.getElementById('infoBadge');
+    const infoTitle = document.getElementById('infoTitle');
+    const infoBody = document.getElementById('infoBody');
+    const infoOkBtn = document.getElementById('infoOkBtn');
+    const confirmActions = document.getElementById('confirmActions');
+    const confirmCancelBtn = document.getElementById('confirmCancelBtn');
+    const confirmOkBtn = document.getElementById('confirmOkBtn');
+
+    const loginView = document.getElementById('loginView');
+    const adminPanel = document.getElementById('adminPanel');
+    const passwordInput = document.getElementById('passwordInput');
+    const togglePwdBtn = document.getElementById('togglePwdBtn');
+    const keepPwdCheckbox = document.getElementById('keepPwdCheckbox');
+    const loginBtn = document.getElementById('loginBtn');
+    const loginStatus = document.getElementById('loginStatus');
+    const logoutBtn = document.getElementById('logoutBtn');
+
+    const noticeInput = document.getElementById('noticeInput');
+    const saveNoticeBtn = document.getElementById('saveNoticeBtn');
+    const noticeTip = document.getElementById('noticeTip');
+    const startTimeInput = document.getElementById('startTimeInput');
+    const endTimeInput = document.getElementById('endTimeInput');
+    const deleteRangeBtn = document.getElementById('deleteRangeBtn');
+    const rangeTip = document.getElementById('rangeTip');
+
+    const reportStatusFilter = document.getElementById('reportStatusFilter');
+    const refreshReportsBtn = document.getElementById('refreshReportsBtn');
+    const reportsTableBody = document.getElementById('reportsTableBody');
+    const reportTip = document.getElementById('reportTip');
+
+    const refreshBtn = document.getElementById('refreshBtn');
+    const batchDeleteBtn = document.getElementById('batchDeleteBtn');
+    const selectAllBox = document.getElementById('selectAllBox');
+    const adminTableBody = document.getElementById('adminTableBody');
+    const msgTip = document.getElementById('msgTip');
+
+    let selectedIds = new Set();
+    let currentMessages = [];
+    let likeCountMap = {};
+    let currentReports = [];
+    let loaded = false;
+    let pendingConfirmResolver = null;
+
+    function pulseStatus(el, text) {
+      el.textContent = text;
+      el.classList.remove('pulse');
+      void el.offsetWidth;
+      el.classList.add('pulse');
+    }
+
+    function restoreSavedPasswordState() {
+      try {
+        const keep = localStorage.getItem(STORAGE_KEEP_KEY) === '1';
+        const saved = localStorage.getItem(STORAGE_PWD_KEY) || '';
+        keepPwdCheckbox.checked = keep;
+        passwordInput.value = keep && saved ? saved : '';
+      } catch (e) {
+        keepPwdCheckbox.checked = false;
+        passwordInput.value = '';
+      }
+    }
+
+    restoreSavedPasswordState();
+
+    function closeModal(result) {
+      infoMask.classList.remove('active');
+      if (pendingConfirmResolver) {
+        const resolve = pendingConfirmResolver;
+        pendingConfirmResolver = null;
+        resolve(Boolean(result));
+      }
+    }
+
+    function showNotice(badge, eventText, detailText, isError) {
+      pendingConfirmResolver = null;
+      infoBadge.textContent = badge;
+      infoBadge.className = isError ? 'badge danger' : 'badge';
+      infoTitle.textContent = eventText;
+      infoBody.textContent = detailText || '';
+      infoOkBtn.style.display = 'block';
+      confirmActions.classList.add('is-hidden');
+      infoMask.classList.add('active');
+      if (isError) {
+        infoCard.classList.remove('shake');
+        void infoCard.offsetWidth;
+        infoCard.classList.add('shake');
+      }
+    }
+
+    function askSecondaryConfirm(eventText, detailText, okLabel = '确认删除') {
+      if (pendingConfirmResolver) {
+        pendingConfirmResolver(false);
+        pendingConfirmResolver = null;
+      }
+      infoBadge.textContent = '二次确认';
+      infoBadge.className = 'badge danger';
+      infoTitle.textContent = eventText;
+      infoBody.textContent = detailText;
+      infoOkBtn.style.display = 'none';
+      confirmOkBtn.textContent = okLabel;
+      confirmActions.classList.remove('is-hidden');
+      infoMask.classList.add('active');
+
+      return new Promise((resolve) => {
+        pendingConfirmResolver = resolve;
+      });
+    }
+
+    infoOkBtn.addEventListener('click', () => closeModal(true));
+    confirmCancelBtn.addEventListener('click', () => closeModal(false));
+    confirmOkBtn.addEventListener('click', () => closeModal(true));
+    infoMask.addEventListener('click', (e) => {
+      if (e.target === infoMask && pendingConfirmResolver) closeModal(false);
+    });
+
+    togglePwdBtn.addEventListener('click', () => {
+      const isHidden = passwordInput.type === 'password';
+      passwordInput.type = isHidden ? 'text' : 'password';
+      togglePwdBtn.textContent = isHidden ? '隐藏' : '显示';
+      togglePwdBtn.setAttribute('aria-pressed', String(isHidden));
+    });
+
+    function switchPanel(showEl, hideEl) {
+      hideEl.classList.remove('is-visible');
+      setTimeout(() => {
+        hideEl.classList.add('is-hidden');
+        showEl.classList.remove('is-hidden');
+        requestAnimationFrame(() => requestAnimationFrame(() => showEl.classList.add('is-visible')));
+      }, 420);
+    }
+
+    function handleLogin() {
+      const val = passwordInput.value.trim();
+      if (!val) {
+        pulseStatus(loginStatus, '密码为空');
+        showNotice('登录提示', '密码为空', '请输入管理密码后再点击登录', true);
+        return;
+      }
+      if (val !== ADMIN_PASSWORD) {
+        pulseStatus(loginStatus, '密码错误');
+        showNotice('登录提示', '密码错误', '请核对后重新输入', true);
+        return;
+      }
+
+      try {
+        if (keepPwdCheckbox.checked) {
+          localStorage.setItem(STORAGE_KEEP_KEY, '1');
+          localStorage.setItem(STORAGE_PWD_KEY, val);
+        } else {
+          localStorage.removeItem(STORAGE_KEEP_KEY);
+          localStorage.removeItem(STORAGE_PWD_KEY);
+        }
+      } catch (e) {}
+
+      pulseStatus(loginStatus, '登录成功');
+      switchPanel(adminPanel, loginView);
+      if (!loaded) {
+        loaded = true;
+        loadCurrentNotice();
+        loadMessages();
+        loadReports();
+      }
+    }
+
+    loginBtn.addEventListener('click', handleLogin);
+    passwordInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') handleLogin();
+    });
+
+    logoutBtn.addEventListener('click', async () => {
+      const confirmed = await askSecondaryConfirm('退出管理控制台', '确定要退出当前管理会话吗？', '确认退出');
+      if (!confirmed) return;
+      passwordInput.type = 'password';
+      togglePwdBtn.textContent = '显示';
+      togglePwdBtn.setAttribute('aria-pressed', 'false');
+      loginStatus.textContent = '';
+      restoreSavedPasswordState();
+      loaded = false;
+      switchPanel(loginView, adminPanel);
+    });
+
+    function maskReporter(uid) {
+      if (!uid) return '匿名';
+      const s = String(uid);
+      return s.length <= 8 ? s : `${s.slice(0, 4)}…${s.slice(-4)}`;
+    }
+
+    function statusBadgeHtml(status) {
+      if (status === 'handled') return '<span class="status-pill status-handled">已处理</span>';
+      if (status === 'ignored') return '<span class="status-pill status-ignored">已忽略</span>';
+      return '<span class="status-pill status-pending">待处理</span>';
+    }
+
+    async function loadCurrentNotice() {
+      const { data } = await supabase.from('notice').select('content').order('id', { ascending: false }).limit(1);
+      if (data && data[0]) noticeInput.value = data[0].content || '';
+    }
+
+    async function loadLikesMap() {
+      const { data, error } = await supabase.from('likes').select('message_id');
+      likeCountMap = {};
+      if (!error && Array.isArray(data)) {
+        data.forEach((l) => {
+          likeCountMap[l.message_id] = (likeCountMap[l.message_id] || 0) + 1;
+        });
+      }
+    }
+
+    async function loadMessages() {
+      pulseStatus(msgTip, '正在加载');
+      await loadLikesMap();
+      const { data, error } = await supabase
+        .from('messages')
+        .select('id,nickname,class_name,content,created_at,user_id')
+        .order('created_at', { ascending: false })
+        .limit(150);
+      if (error) { pulseStatus(msgTip, '加载失败'); return; }
+      currentMessages = data || [];
+      pulseStatus(msgTip, `共 ${currentMessages.length} 条`);
+      adminTableBody.innerHTML = '';
+      if (!currentMessages.length) {
+        adminTableBody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#86868b;">暂无留言</td></tr>';
+        return;
+      }
+      currentMessages.forEach((m, idx) => {
+        const tr = document.createElement('tr');
+        tr.className = 'row-enter';
+        tr.dataset.msgId = String(m.id);
+        tr.style.animationDelay = `${Math.min(idx * 32, 360)}ms`;
+        const likes = likeCountMap[m.id] || 0;
+        tr.innerHTML = `
+          <td><input type="checkbox" class="row-cb" data-id="${m.id}" /></td>
+          <td>${m.id}</td>
+          <td>${(m.nickname || '匿名')} ${m.class_name ? `· ${m.class_name}` : ''}</td>
+          <td class="col-content"></td>
+          <td>${likes}</td>
+          <td>${new Date(m.created_at).toLocaleString('zh-CN')}</td>
+          <td><button class="btn btn-danger btn-sm del-one" data-id="${m.id}" type="button">删除</button></td>
+        `;
+        tr.querySelector('.col-content').textContent = m.content || '';
+        adminTableBody.appendChild(tr);
+      });
+      renderReports();
+    }
+
+    async function loadReports() {
+      pulseStatus(reportTip, '正在加载');
+      const { data, error } = await supabase
+        .from('reports')
+        .select('id,message_id,reason,detail,status,created_at,reporter_id')
+        .order('created_at', { ascending: false });
+      if (error) {
+        pulseStatus(reportTip, '加载失败');
+        reportsTableBody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#86868b;">暂无权限或读取失败</td></tr>';
+        return;
+      }
+      currentReports = data || [];
+      renderReports();
+    }
+
+    function renderReports() {
+      const filterVal = reportStatusFilter.value;
+      const list = filterVal === 'all'
+        ? currentReports
+        : currentReports.filter((r) => r.status === filterVal);
+
+      pulseStatus(reportTip, `共 ${list.length} 条`);
+      reportsTableBody.innerHTML = '';
+      if (!list.length) {
+        reportsTableBody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#86868b;">暂无举报记录</td></tr>';
+        return;
+      }
+
+      const msgById = new Map(currentMessages.map((m) => [Number(m.id), m]));
+      list.forEach((r, idx) => {
+        const msg = msgById.get(Number(r.message_id));
+        const summary = msg
+          ? `${msg.nickname || '匿名'}：${(msg.content || '').slice(0, 48)}`
+          : '留言已删除或不在当前列表';
+        const tr = document.createElement('tr');
+        tr.className = 'row-enter';
+        tr.style.animationDelay = `${Math.min(idx * 32, 360)}ms`;
+        tr.innerHTML = `
+          <td>${r.id}</td>
+          <td>${r.message_id}</td>
+          <td class="col-content"></td>
+          <td>${maskReporter(r.reporter_id)}</td>
+          <td class="col-content"></td>
+          <td>${statusBadgeHtml(r.status)}</td>
+          <td>${new Date(r.created_at).toLocaleString('zh-CN')}</td>
+          <td>
+            <div class="op-group">
+              <button class="btn btn-primary btn-sm rep-status" data-id="${r.id}" data-status="handled" type="button">已处理</button>
+              <button class="btn btn-ghost btn-sm rep-status" data-id="${r.id}" data-status="ignored" type="button">忽略</button>
+              <button class="btn btn-danger btn-sm rep-jump-del" data-report-id="${r.id}" data-msg-id="${r.message_id}" type="button">删留言</button>
+            </div>
+          </td>
+        `;
+        tr.children[2].textContent = summary;
+        tr.children[4].textContent = `${r.reason || ''}${r.detail ? `（${r.detail}）` : ''}`;
+        reportsTableBody.appendChild(tr);
+      });
+    }
+
+    reportStatusFilter.addEventListener('change', renderReports);
+    refreshReportsBtn.addEventListener('click', loadReports);
+
+    reportsTableBody.addEventListener('click', async (e) => {
+      const statusBtn = e.target.closest('.rep-status');
+      if (statusBtn) {
+        const id = Number(statusBtn.dataset.id);
+        const nextStatus = statusBtn.dataset.status;
+        const confirmed = await askSecondaryConfirm(
+          nextStatus === 'handled' ? '标记为已处理' : '标记为已忽略',
+          `确定将举报 #${id} 的状态更新为「${nextStatus === 'handled' ? '已处理' : '已忽略'}」吗？`,
+          '确认更新'
+        );
+        if (!confirmed) return;
+        const { error } = await supabase.from('reports').update({ status: nextStatus }).eq('id', id);
+        if (!error) {
+          await loadReports();
+        } else {
+          showNotice('操作提示', '更新失败', '请稍后再试', true);
+        }
+        return;
+      }
+
+      const delBtn = e.target.closest('.rep-jump-del');
+      if (delBtn) {
+        const reportId = Number(delBtn.dataset.reportId);
+        const msgId = Number(delBtn.dataset.msgId);
+        const targetRow = adminTableBody.querySelector(`tr[data-msg-id="${msgId}"]`);
+        if (targetRow) {
+          targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          targetRow.classList.add('highlight-row');
+          setTimeout(() => targetRow.classList.remove('highlight-row'), 1800);
+        }
+        const confirmed = await askSecondaryConfirm(
+          '删除违规留言',
+          `已定位到留言 #${msgId}。确定要永久删除该留言（关联举报 #${reportId} 将级联清理）吗？`
+        );
+        if (!confirmed) return;
+        const { error } = await supabase.from('messages').delete().eq('id', msgId);
+        if (!error) {
+          selectedIds.delete(msgId);
+          await loadMessages();
+          await loadReports();
+        } else {
+          showNotice('操作提示', '删除失败', '请稍后再试', true);
+        }
+      }
+    });
+
+    saveNoticeBtn.addEventListener('click', async () => {
+      const content = noticeInput.value.trim();
+      if (!content) {
+        pulseStatus(noticeTip, '公告为空');
+        showNotice('公告提示', '公告为空', '请先输入公告内容再保存', true);
+        return;
+      }
+      saveNoticeBtn.disabled = true;
+      const { error } = await supabase.from('notice').insert({ content });
+      saveNoticeBtn.disabled = false;
+      pulseStatus(noticeTip, error ? '保存失败' : '最新公告已保存');
+    });
+
+    adminTableBody.addEventListener('change', (e) => {
+      if (!e.target.classList.contains('row-cb')) return;
+      const id = Number(e.target.dataset.id);
+      e.target.checked ? selectedIds.add(id) : selectedIds.delete(id);
+    });
+
+    selectAllBox.addEventListener('change', () => {
+      selectedIds.clear();
+      adminTableBody.querySelectorAll('.row-cb').forEach((cb) => {
+        cb.checked = selectAllBox.checked;
+        if (selectAllBox.checked) selectedIds.add(Number(cb.dataset.id));
+      });
+    });
+
+    adminTableBody.addEventListener('click', async (e) => {
+      if (!e.target.classList.contains('del-one')) return;
+      const id = Number(e.target.dataset.id);
+      const confirmed = await askSecondaryConfirm('删除单条留言', `确定要永久删除编号 ${id} 的留言吗？此操作无法恢复。`);
+      if (!confirmed) return;
+      const { error } = await supabase.from('messages').delete().eq('id', id);
+      if (!error) {
+        selectedIds.delete(id);
+        pulseStatus(msgTip, '已删除留言');
+        await loadMessages();
+        await loadReports();
+      } else {
+        showNotice('操作提示', '删除失败', '请稍后再试', true);
+      }
+    });
+
+    batchDeleteBtn.addEventListener('click', async () => {
+      const ids = [...selectedIds];
+      if (!ids.length) {
+        showNotice('操作提示', '未选择留言', '请先勾选需要删除的留言', true);
+        return;
+      }
+      const confirmed = await askSecondaryConfirm('批量删除留言', `确定要永久删除选中的 ${ids.length} 条留言吗？此操作无法恢复。`);
+      if (!confirmed) return;
+      batchDeleteBtn.disabled = true;
+      const { error } = await supabase.from('messages').delete().in('id', ids);
+      batchDeleteBtn.disabled = false;
+      if (!error) {
+        selectedIds.clear();
+        selectAllBox.checked = false;
+        pulseStatus(msgTip, '批量删除完成');
+        await loadMessages();
+        await loadReports();
+      } else {
+        showNotice('操作提示', '删除失败', '请稍后再试', true);
+      }
+    });
+
+    deleteRangeBtn.addEventListener('click', async () => {
+      if (!startTimeInput.value || !endTimeInput.value) {
+        pulseStatus(rangeTip, '时间不完整');
+        showNotice('清理提示', '时间不完整', '请同时选择开始时间和结束时间', true);
+        return;
+      }
+      const confirmed = await askSecondaryConfirm(
+        '清理时间段留言',
+        `确定要删除 ${startTimeInput.value.replace('T', ' ')} 至 ${endTimeInput.value.replace('T', ' ')} 之间的全部留言吗？此操作无法恢复。`
+      );
+      if (!confirmed) return;
+      const startIso = new Date(startTimeInput.value).toISOString();
+      const endIso = new Date(endTimeInput.value).toISOString();
+      deleteRangeBtn.disabled = true;
+      const { error } = await supabase.from('messages').delete().gte('created_at', startIso).lte('created_at', endIso);
+      deleteRangeBtn.disabled = false;
+      pulseStatus(rangeTip, error ? '删除失败' : '已删除');
+      if (!error) {
+        await loadMessages();
+        await loadReports();
+      }
+    });
+
+    refreshBtn.addEventListener('click', loadMessages);
+  </script>
+</body>
+</html>
